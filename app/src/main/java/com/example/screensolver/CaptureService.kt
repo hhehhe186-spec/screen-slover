@@ -69,6 +69,7 @@ class CaptureService : Service() {
     private var failCount = 0
     private var scrollCount = 0
     private var contTries = 0
+    private var transientCount = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -517,14 +518,15 @@ class CaptureService : Service() {
         if (!stillRunning(id)) return
 
         if (r.error) {
-            if (r.text.contains("(429)")) {
-                showPanel("Limit dolub, 20 saniyə gözləyirəm…\n\n" + r.text)
+            if ((r.text.contains("(429)") || isTransient(r.text)) && ++transientCount <= 8) {
+                showPanel("Gemini məşğuldur və ya limit dolub, 20 saniyə gözləyirəm ($transientCount/8)…\n\n" + r.text)
                 runStepLater(20000)
             } else {
                 stopLoop(r.text)
             }
             return
         }
+        transientCount = 0
 
         val hasTap = r.x != null && r.y != null
         val px = if (hasTap) r.x!! / 1000f * screenW else 0f
@@ -595,7 +597,22 @@ class CaptureService : Service() {
     }
 
     // ---------- Gemini ----------
+    private fun isTransient(t: String) =
+        listOf("(503)", "(500)", "(502)", "(504)").any { t.contains(it) }
+
+    /** 5xx xətalarında 3 dəfəyədək avtomatik təkrar cəhd edir. */
     private fun askGemini(bmp: Bitmap, ph: Int): Solved {
+        var r = askGeminiOnce(bmp, ph)
+        var n = 0
+        while (r.error && isTransient(r.text) && n < 3) {
+            n++
+            Thread.sleep(2000L * n)
+            r = askGeminiOnce(bmp, ph)
+        }
+        return r
+    }
+
+    private fun askGeminiOnce(bmp: Bitmap, ph: Int): Solved {
         val p = prefs()
         val key = p.getString(MainActivity.P_KEY, "") ?: ""
         var model = p.getString(MainActivity.P_MODEL, MainActivity.DEFAULT_MODEL)
